@@ -40,27 +40,30 @@ def start_auto():
 
 
 def stop_auto():
-    """停止自动循环点按，并确保释放左键"""
+    """停止自动循环点按，并确保释放左键与 Shift"""
     global auto_running, is_manual_holding
     auto_running = False
     pyautogui.mouseUp(button='left')
+    pyautogui.keyUp('shift')
     is_manual_holding = False
 
 
 def toggle_manual_hold():
-    """切换手动按住左键的状态"""
+    """切换手动按住 Shift+左键 的状态"""
     global is_manual_holding
     if not is_target_active():
         return  # 如果不是目标窗口，不触发
 
     if not is_manual_holding:
+        pyautogui.keyDown('shift')
         pyautogui.mouseDown(button='left')
         is_manual_holding = True
-        print(">>> 已开启持续收线 (按住左键)")
+        print(">>> 已开启持续收线 (按住 Shift+左键)")
     else:
         pyautogui.mouseUp(button='left')
+        pyautogui.keyUp('shift')
         is_manual_holding = False
-        print(">>> 已停止持续收线 (松开左键)")
+        print(">>> 已停止持续收线 (松开 Shift+左键)")
 
 
 def auto_worker():
@@ -79,14 +82,23 @@ def auto_worker():
         ht, gt = get_times()
 
         if is_target_active():
+            pyautogui.keyDown('shift')
             pyautogui.mouseDown(button='left')
-            # 保持按住，期间检查是否被要求停止
+            # 保持按住，期间检查是否被要求停止 / 是否切换到手动收线
+            handoff_to_manual = False
             start_hold = time.time()
             while time.time() - start_hold < ht:
                 if not auto_running:
                     break
+                # 中途按下持续收线：立即停止当前动作，把按键交给手动收线
+                if is_manual_holding:
+                    handoff_to_manual = True
+                    break
                 time.sleep(0.02)
-            pyautogui.mouseUp(button='left')
+            # 交给手动收线时不要松开，Shift+左键 保持按住由手动收线接管
+            if not handoff_to_manual:
+                pyautogui.mouseUp(button='left')
+                pyautogui.keyUp('shift')
 
         if not auto_running:
             continue
@@ -96,11 +108,15 @@ def auto_worker():
         while time.time() - start_gap < gt:
             if not auto_running:
                 break
-            # 在等待间隙如果切换了窗口，且处于长按状态，自动释放安全保护
-            if is_manual_holding and not is_target_active():
-                pyautogui.mouseUp(button='left')
-                is_manual_holding = False
-                print("检测到窗口切换，已自动释放收线。")
+            # 中途按下持续收线：结束间隔等待，回到循环顶部交给手动收线处理
+            if is_manual_holding:
+                # 若此时已切换离开目标窗口，自动释放安全保护
+                if not is_target_active():
+                    pyautogui.mouseUp(button='left')
+                    pyautogui.keyUp('shift')
+                    is_manual_holding = False
+                    print("检测到窗口切换，已自动释放收线。")
+                break
             time.sleep(0.02)
 
 
