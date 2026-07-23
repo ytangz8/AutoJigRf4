@@ -49,10 +49,11 @@ def stop_auto():
 
 
 def toggle_manual_hold():
-    """切换手动按住 Shift+左键 的状态"""
-    global is_manual_holding
-    if not is_target_active():
-        return  # 如果不是目标窗口，不触发
+    """切换手动按住 Shift+左键 的状态。
+    再次按下时：松开按键并彻底停止自动循环，回到待命。"""
+    global is_manual_holding, auto_running
+    if not is_manual_holding and not is_target_active():
+        return  # 未处于收线状态且不是目标窗口，不触发
 
     if not is_manual_holding:
         pyautogui.keyDown('shift')
@@ -60,10 +61,11 @@ def toggle_manual_hold():
         is_manual_holding = True
         print(">>> 已开启持续收线 (按住 Shift+左键)")
     else:
+        auto_running = False  # 彻底停止自动循环，避免松手后又自动点按
         pyautogui.mouseUp(button='left')
         pyautogui.keyUp('shift')
         is_manual_holding = False
-        print(">>> 已停止持续收线 (松开 Shift+左键)")
+        print(">>> 已停止持续收线并停止自动循环 (回到待命)")
 
 
 def auto_worker():
