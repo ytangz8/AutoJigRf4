@@ -33,19 +33,27 @@ def get_times():
         return hold_time, gap_time
 
 
+def release_all():
+    """确保松开左键与 Shift（释放所有 Shift 变体，防止卡键）"""
+    pyautogui.mouseUp(button='left')
+    pyautogui.keyUp('shift')
+    pyautogui.keyUp('shiftleft')
+    pyautogui.keyUp('shiftright')
+
+
 def start_auto():
     """开始自动循环点按"""
     global auto_running
     auto_running = True
 
 
-def stop_auto():
-    """停止自动循环点按，并确保释放左键与 Shift"""
+def stop_all():
+    """通用停止：停止一切动作（自动循环 + 持续收线），释放按键并回到待命"""
     global auto_running, is_manual_holding
     auto_running = False
-    pyautogui.mouseUp(button='left')
-    pyautogui.keyUp('shift')
     is_manual_holding = False
+    release_all()
+    print(">>> 已停止所有动作，回到待命。")
 
 
 def toggle_manual_hold():
@@ -62,8 +70,7 @@ def toggle_manual_hold():
         print(">>> 已开启持续收线 (按住 Shift+左键)")
     else:
         auto_running = False  # 彻底停止自动循环，避免松手后又自动点按
-        pyautogui.mouseUp(button='left')
-        pyautogui.keyUp('shift')
+        release_all()
         is_manual_holding = False
         print(">>> 已停止持续收线并停止自动循环 (回到待命)")
 
@@ -99,8 +106,7 @@ def auto_worker():
                 time.sleep(0.02)
             # 交给手动收线时不要松开，Shift+左键 保持按住由手动收线接管
             if not handoff_to_manual:
-                pyautogui.mouseUp(button='left')
-                pyautogui.keyUp('shift')
+                release_all()
 
         if not auto_running:
             continue
@@ -114,8 +120,7 @@ def auto_worker():
             if is_manual_holding:
                 # 若此时已切换离开目标窗口，自动释放安全保护
                 if not is_target_active():
-                    pyautogui.mouseUp(button='left')
-                    pyautogui.keyUp('shift')
+                    release_all()
                     is_manual_holding = False
                     print("检测到窗口切换，已自动释放收线。")
                 break
@@ -124,7 +129,7 @@ def auto_worker():
 
 # --- 快捷键注册（GUI 之外仍可用键盘控制）---
 keyboard.add_hotkey('[', start_auto)
-keyboard.add_hotkey(']', stop_auto)
+keyboard.add_hotkey(']', stop_all)  # 通用停止键：停止一切并回到待命
 keyboard.add_hotkey('\\', toggle_manual_hold)
 
 
@@ -182,7 +187,7 @@ def build_gui():
         start_auto()
 
     def on_stop():
-        stop_auto()
+        stop_all()
 
     # --- 按钮 ---
     btn_frm = ttk.Frame(frm)
@@ -194,7 +199,7 @@ def build_gui():
     # --- 说明 ---
     tip = ("快捷键(游戏窗口内也可用):\n"
            "  [ : 开始自动循环点按\n"
-           "  ] : 停止自动循环点按\n"
+           "  ] : 通用停止 (停止一切，回到待命)\n"
            "  \\ : 开启/关闭持续收线")
     ttk.Label(frm, text=tip, foreground="gray").grid(
         row=5, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -212,7 +217,7 @@ def build_gui():
         root.after(200, refresh_status)
 
     def on_close():
-        stop_auto()
+        stop_all()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", on_close)
