@@ -117,7 +117,7 @@ def press_shift():
 
 
 def release_keys():
-    """松开脚本按住的键；没按过 Shift 就不碰它（点按时只用左键）。
+    """松开脚本按住的键；没按过的键不碰。
     暂时关闭 FAILSAFE，保证鼠标在屏幕角落时也能松开；某一步失败不影响其余步骤，
     失败的键保留标记，下一轮重试。"""
     global mouse_held, shift_held
@@ -182,15 +182,16 @@ def worker_step():
     if current == REEL:
         if not shift_held:
             press_shift()
-        if not mouse_held:  # 从点按切过来时左键可能仍按着，直接接管
+        if not mouse_held:  # 从点按切过来时按键可能仍按着，直接接管
             press_mouse()
         time.sleep(POLL)
         return
 
-    # JIG: 只按左键 (不按 Shift)，按住 hold_time，松开，再等待 gap_time
+    # JIG: 按住 Shift+左键 hold_time，松开，再等待 gap_time
     if mouse_held or shift_held:
         release_keys()
     ht, gt = get_times()
+    press_shift()
     press_mouse()
     if wait_in_state(gen, ht):
         release_keys()
