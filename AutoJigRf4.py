@@ -24,7 +24,19 @@ IDLE = "idle"  # 待命
 JIG = "jig"    # 自动循环点按
 REEL = "reel"  # 持续收线 (按住 Shift+左键)
 
-NEXT_STATE = {IDLE: JIG, JIG: REEL, REEL: IDLE}
+# profile id: 界面名称、主键的状态切换顺序、说明
+PROFILES = {
+    "jig": {
+        "label": "Jig",
+        "next": {IDLE: JIG, JIG: REEL, REEL: IDLE},
+        "help": "主键: 开始点按 → 收线 → 停止",
+    },
+    "steady": {
+        "label": "匀收",
+        "next": {IDLE: REEL, JIG: IDLE, REEL: IDLE},
+        "help": "主键: 开始收线 (按住 Shift+左键) → 停止",
+    },
+}
 STATE_TEXT = {IDLE: "待命", JIG: "自动循环点按中", REEL: "持续收线中"}
 STATE_BEEP = {IDLE: 400, JIG: 800, REEL: 1200}  # 提示音频率(Hz)
 
@@ -38,6 +50,7 @@ state_lock = threading.Lock()
 hold_time = 0.5      # 每次按住左键的时长(秒)
 gap_time = 2.0       # 两次点按之间的间隔(秒)
 
+profile = "jig"      # 当前 profile，见 PROFILES
 state = IDLE
 state_gen = 0        # 每次切换状态加 1，用于识别“状态已被改过”
 target_seen = False  # 本次启动后是否已进入过目标窗口
@@ -215,8 +228,8 @@ def auto_worker():
 
 # --- 控制入口 (热键 / GUI) ---
 def start_jig():
-    """直接开始点按，也可从收线切回"""
-    if is_target_active() and get_state()[0] != JIG:
+    """直接开始点按，也可从收线切回；仅 Jig profile 有效"""
+    if profile == "jig" and is_target_active() and get_state()[0] != JIG:
         change_state(JIG)
 
 
@@ -226,13 +239,16 @@ def stop_all():
 
 
 def cycle_state():
-    """主键：待命 -> 点按 -> 收线 -> 待命"""
-    change_state(NEXT_STATE[get_state()[0]])
+    """主键：按当前 profile 的顺序切换状态"""
+    change_state(PROFILES[profile]["next"][get_state()[0]])
 
 
-def toggle_reel():
-    """任何状态下直接收线，收线中再按则停止"""
-    change_state(IDLE if get_state()[0] == REEL else REEL)
+def set_profile(name):
+    """切换 profile：先停止当前动作，再保存。返回错误提示，成功则返回空字符串"""
+    global profile
+    stop_all()
+    profile = name
+    return save_config()
 
 
 # --- 快捷键 ---
@@ -240,14 +256,13 @@ CONFIG_PATH = Path.home() / ".autojigrf4_keys.json"
 
 # 动作 id: (界面名称, 默认按键, 执行函数, 是否为切换键)
 ACTIONS = {
-    "cycle": ("主键 (点按→收线→停止)", "\\", cycle_state, True),
-    "reel": ("单独收线 / 停止", "=", toggle_reel, True),
-    "jig": ("直接开始点按", "[", start_jig, False),
+    "cycle": ("主键", "\\", cycle_state, True),
+    "jig": ("直接开始点按 (仅 Jig)", "[", start_jig, False),
     "stop": ("紧急停止", "]", stop_all, False),
 }
 
 # 动作 id -> {"name": 显示名, "codes": [扫描码]}
-# 用扫描码匹配：收线时 Shift 按着，按键名会变 (如 = 变成 +)，扫描码不变。
+# 用扫描码匹配：收线时 Shift 按着，按键名会变 (如 [ 变成 {)，扫描码不变。
 bindings = {}
 toggle_state = {}       # 动作 id -> [是否按下, 最近事件时间, 最近触发时间]
 capture_callback = None  # 设置按键时，下一次按键交给它处理
@@ -282,8 +297,8 @@ def parse_time(value):
 
 
 def load_config():
-    """读取保存的按键和时长；两部分互不影响，缺失或无效的部分使用默认值"""
-    global bindings, hold_time, gap_time
+    """读取保存的按键、时长和 profile；各部分互不影响，缺失或无效的部分使用默认值"""
+    global bindings, hold_time, gap_time, profile
     bindings = default_bindings()
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -296,6 +311,8 @@ def load_config():
         bindings = parse_bindings(data)
     except (ValueError, KeyError, TypeError) as e:
         print(f"按键设置无效，使用默认按键: {e!r}")
+    if isinstance(data, dict) and data.get("profile") in list(PROFILES):
+        profile = data["profile"]
     if isinstance(data, dict) and "hold_time" in data and "gap_time" in data:
         try:
             ht, gt = parse_time(data["hold_time"]), parse_time(data["gap_time"])
@@ -307,9 +324,9 @@ def load_config():
 
 
 def save_config():
-    """保存按键和时长。返回错误提示，成功则返回空字符串"""
+    """保存按键、时长和 profile。返回错误提示，成功则返回空字符串"""
     ht, gt = get_times()
-    data = {**bindings, "hold_time": ht, "gap_time": gt}
+    data = {**bindings, "hold_time": ht, "gap_time": gt, "profile": profile}
     try:
         CONFIG_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2),
                                encoding="utf-8")
@@ -376,7 +393,31 @@ def build_gui():
     root.resizable(False, False)
 
     frm = ttk.Frame(root, padding=12)
-    frm.grid(row=0, column=0, sticky="nsew")
+    frm.grid(row=1, column=0, sticky="nsew")
+
+    # --- profile ---
+    prof_frm = ttk.LabelFrame(root, text="Profile (切换后立即生效并保存)", padding=8)
+    prof_frm.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 0))
+    profile_var = tk.StringVar(value=profile)
+    help_var = tk.StringVar()
+
+    def refresh_profile():
+        help_var.set(PROFILES[profile]["help"])
+        # 匀收用不到点按时长
+        for entry in (hold_entry, gap_entry):
+            entry.config(state="normal" if profile == "jig" else "disabled")
+
+    def on_profile_change():
+        error = set_profile(profile_var.get())
+        refresh_profile()
+        if error:
+            messagebox.showwarning("保存设置", error)
+
+    for col, (name, info) in enumerate(PROFILES.items()):
+        ttk.Radiobutton(prof_frm, text=info["label"], value=name, variable=profile_var,
+                        command=on_profile_change).grid(row=0, column=col, padx=(0, 16))
+    ttk.Label(prof_frm, textvariable=help_var, foreground="gray").grid(
+        row=1, column=0, columnspan=len(PROFILES) + 1, sticky="w", pady=(4, 0))
 
     # --- 目标窗口标题 ---
     ttk.Label(frm, text="目标窗口标题:").grid(row=0, column=0, sticky="w", pady=4)
@@ -386,12 +427,14 @@ def build_gui():
     # --- hold_time ---
     ttk.Label(frm, text="按住时长 hold_time (秒):").grid(row=1, column=0, sticky="w", pady=4)
     hold_var = tk.StringVar(value=str(hold_time))
-    ttk.Entry(frm, textvariable=hold_var, width=24).grid(row=1, column=1, pady=4)
+    hold_entry = ttk.Entry(frm, textvariable=hold_var, width=24)
+    hold_entry.grid(row=1, column=1, pady=4)
 
     # --- gap_time ---
     ttk.Label(frm, text="间隔时长 gap_time (秒):").grid(row=2, column=0, sticky="w", pady=4)
     gap_var = tk.StringVar(value=str(gap_time))
-    ttk.Entry(frm, textvariable=gap_var, width=24).grid(row=2, column=1, pady=4)
+    gap_entry = ttk.Entry(frm, textvariable=gap_var, width=24)
+    gap_entry.grid(row=2, column=1, pady=4)
 
     # --- 快捷键设置 ---
     key_frm = ttk.LabelFrame(frm, text="快捷键 (点按钮后按新键，立即生效并保存)", padding=8)
@@ -453,8 +496,11 @@ def build_gui():
         """把 GUI 中的数值写回全局变量"""
         global TARGET_WINDOW_TITLE, hold_time, gap_time
         try:
-            ht = parse_time(hold_var.get())
-            gt = parse_time(gap_var.get())
+            if profile == "jig":
+                ht = parse_time(hold_var.get())
+                gt = parse_time(gap_var.get())
+            else:
+                ht, gt = get_times()  # 匀收不用时长，沿用已保存的值
         except ValueError:
             messagebox.showerror("输入错误", "hold_time 和 gap_time 必须为非负数字。")
             return False
@@ -470,7 +516,7 @@ def build_gui():
     def on_start():
         if not apply_settings():
             return
-        change_state(JIG, seen=False)  # 等切回游戏窗口后才开始
+        change_state(PROFILES[profile]["next"][IDLE], seen=False)  # 等切回游戏窗口后才开始
 
     def on_stop():
         stop_all()
@@ -503,6 +549,7 @@ def build_gui():
         status_lbl.config(foreground=color)
         root.after(200, refresh_status)
 
+    refresh_profile()
     refresh_status()
     return root
 
